@@ -160,6 +160,33 @@ def test_a1111_without_script_info_sends_payload_as_is(payload):
     assert set(backend.session.calls[-1][2]["json"]["alwayson_scripts"]) == set(payload["alwayson_scripts"])
 
 
+def test_a1111_fits_adetailer_args_to_the_server_schema(payload):
+    neo_fields = ["ad_model", "ad_prompt", "ad_steps", "ad_controlnet_guidance_start_end", "is_api"]
+    routes = a1111_routes()
+    routes["GET /adetailer/v1/schema"] = {"properties": dict.fromkeys(neo_fields, {})}
+    backend = ForgeClient(url="localhost:7860")
+    backend.session = FakeSession(routes)
+
+    backend.img2img(payload)
+    backend.img2img(payload)
+
+    tab = backend.session.calls[-1][2]["json"]["alwayson_scripts"]["ADetailer"]["args"][2]
+    assert set(tab) <= set(neo_fields)
+    assert tab["ad_controlnet_guidance_start_end"] == [0.0, 1.0] or tab["ad_controlnet_guidance_start_end"] == (0.0, 1.0)
+    assert "ad_clip_skip" in payload["alwayson_scripts"]["ADetailer"]["args"][2]  # caller's payload untouched
+    schema_reads = [call for call in backend.session.calls if call[1] == "/adetailer/v1/schema"]
+    assert len(schema_reads) == 1
+
+
+def test_a1111_without_adetailer_schema_keeps_adetailer_args(payload):
+    backend = A1111Client()
+    backend.session = FakeSession(a1111_routes())
+
+    backend.img2img(payload)
+    tab = backend.session.calls[-1][2]["json"]["alwayson_scripts"]["ADetailer"]["args"][2]
+    assert tab == payload["alwayson_scripts"]["ADetailer"]["args"][2]
+
+
 def test_a1111_check_ready_and_missing_scheduler_endpoint():
     backend = A1111Client()
     backend.session = FakeSession(a1111_routes())

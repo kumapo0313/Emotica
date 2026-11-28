@@ -16,6 +16,7 @@ from PIL import Image
 
 from ..images import b64_to_pil
 from ..log import log
+from .adetailer_args import fit_args, model_fields
 
 
 class A1111InProcessBackend:
@@ -86,9 +87,20 @@ class A1111InProcessBackend:
                 log.debug(f"Skipping '{name}', no such always-on script in this WebUI.")
                 continue
             args = config.get("args", [])[: script.args_to - script.args_from]
+            if name.lower() == "adetailer":
+                args = fit_args(args, self._adetailer_fields(script))
             script_args[script.args_from:script.args_from + len(args)] = args
 
         return script_args
+
+    @staticmethod
+    def _adetailer_fields(script) -> set[str] | None:
+        """Fields of the ADetailerArgs model the loaded ADetailer script validates with."""
+        # The WebUI loads scripts by path, so read the model from the module the
+        # script class was defined in rather than importing it by name.
+        method = getattr(type(script), "title", None)
+        module_globals = getattr(method, "__globals__", None) or {}
+        return model_fields(module_globals.get("ADetailerArgs"))
 
     @staticmethod
     def has_adetailer() -> bool:

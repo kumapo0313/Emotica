@@ -2,6 +2,11 @@
 
 All notable changes to Emotica (called AutoExpress up to 2.2.0) are listed here, newest first.
 
+## Unreleased
+
+### Fixed
+- **Faces are inpainted on Forge Neo.** ADetailer-Neo rejects ADetailer settings it does not know (`ad_use_clip_skip`, `ad_clip_skip`, and the ControlNet guidance start and end, which it takes as one pair), so on Forge Neo every expression came back as the unchanged picture. Emotica now sends ADetailer only the settings the installed ADetailer has, both from the Emotica tab and over the API, read from ADetailer's own model or its `/adetailer/v1/schema` route.
+
 ## 2.3.0 (2026-11-15)
 
 ### Changed

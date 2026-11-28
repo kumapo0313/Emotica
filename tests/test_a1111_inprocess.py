@@ -117,3 +117,42 @@ def test_has_adetailer_and_interrupt(webui):
     assert A1111InProcessBackend.has_adetailer()
     A1111InProcessBackend().interrupt()
     assert webui["interrupted"]
+
+
+class NeoArgs:
+    """Stand-in for ADetailer-Neo's ADetailerArgs: no clip skip, guidance as one pair."""
+
+    model_fields = dict.fromkeys(
+        ["ad_model", "ad_prompt", "ad_negative_prompt", "ad_steps", "ad_controlnet_guidance_start_end", "is_api"]
+    )
+
+
+def neo_script_class():
+    # ADetailer is read from the globals of the module its script class lives in.
+    module_globals = {"ADetailerArgs": NeoArgs}
+    exec("def title(self):\n    return 'ADetailer'", module_globals)
+    return type("AfterDetailerScript", (FakeScript,), {"title": module_globals["title"]})
+
+
+def test_adetailer_args_fit_the_loaded_adetailer(webui, face_image):
+    adetailer = sys.modules["modules"].scripts.scripts_img2img.alwayson_scripts[0]
+    adetailer.__class__ = neo_script_class()
+    payload = build_expression_payload(pil_to_b64(face_image), {"ad_prompt": "1girl", "ad_clip_skip": 2}, "smile")
+
+    A1111InProcessBackend().img2img(payload)
+
+    tab = webui["p"].script_args[3]
+    assert set(tab) <= set(NeoArgs.model_fields)
+    assert tab["ad_prompt"] == "1girl, smile"
+    assert tab["ad_controlnet_guidance_start_end"] == (0.0, 1.0)
+    assert "ad_clip_skip" not in tab and "ad_controlnet_guidance_start" not in tab
+    # The caller's payload keeps every key for the next WebUI.
+    assert "ad_clip_skip" in payload["alwayson_scripts"]["ADetailer"]["args"][2]
+
+
+def test_adetailer_args_untouched_without_a_model(webui, face_image):
+    payload = build_expression_payload(pil_to_b64(face_image), None, "smile")
+
+    A1111InProcessBackend().img2img(payload)
+
+    assert "ad_clip_skip" in webui["p"].script_args[3]

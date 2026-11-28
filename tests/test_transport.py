@@ -143,6 +143,7 @@ def test_reads_are_retried_on_503(server):
 def test_generation_posts_are_not_retried(server, payload):
     backend = A1111Client(url=server, retries=3)
     backend.alwayson_scripts()  # cached, so the 503 below hits img2img
+    backend.adetailer_fields()
     FakeA1111.flaky_503 = 1
     assert backend.img2img(payload) is None
     assert FakeA1111.hits["/sdapi/v1/img2img"] == 1

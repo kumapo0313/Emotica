@@ -19,6 +19,7 @@ from PIL import Image
 from ..civitai_key import webui_config_sources, webui_option_sources
 from ..images import b64_to_pil
 from ..log import log
+from .adetailer_args import fit_args, schema_fields
 from .base import BackendError, BackendNotReady, BackendRejected, Capability, Fix, RemoteBackend, listed, sdmux_errors
 
 ADETAILER = "adetailer"
@@ -61,6 +62,8 @@ class A1111Client(RemoteBackend):
             url = host
         protocol = "https" if use_https else "http"
         self._alwayson_scripts: set[str] | None = None
+        self._adetailer_fields: set[str] | None = None
+        self._adetailer_fields_read = False
         super().__init__(url or f"{protocol}://{host}:{port}", **options)
         self._endpoints = {
             "img2img": "/sdapi/v1/img2img",
@@ -73,10 +76,23 @@ class A1111Client(RemoteBackend):
             "progress": "/sdapi/v1/progress",
             "options": "/sdapi/v1/options",
             "ad_models": "/adetailer/v1/ad_model",
+            "ad_schema": "/adetailer/v1/schema",
         }
 
     def on_url_changed(self) -> None:
         self._alwayson_scripts = None
+        self._adetailer_fields = None
+        self._adetailer_fields_read = False
+
+    def adetailer_fields(self) -> set[str] | None:
+        """Fields ADetailer on this server accepts per tab, or None if it cannot tell."""
+        if not self._adetailer_fields_read:
+            try:
+                self._adetailer_fields = schema_fields(self._get_json(self._endpoints["ad_schema"]))
+            except (BackendError, requests.RequestException, ValueError, KeyError, TypeError) as e:
+                log.debug(f"Could not read the ADetailer schema: {e}")
+            self._adetailer_fields_read = True
+        return self._adetailer_fields
 
     @property
     def extensions(self) -> dict[str, bool]:
@@ -191,23 +207,35 @@ class A1111Client(RemoteBackend):
           garble them.
         - Always-on scripts this server does not have are dropped; unknown script
           names make it reject the request.
+        - ADetailer's tab dicts keep only the fields this server's ADetailer has
+          (ADetailer-Neo on Forge Neo rejects a tab with any other key).
         """
         payload = copy.copy(payload)
         size = _image_size((payload.get("init_images") or [None])[0])
         if size:
             payload["width"], payload["height"] = size
 
-        available = self.alwayson_scripts()
         scripts = payload.get("alwayson_scripts")
-        if not available or not scripts:
+        if not scripts:
             return payload
 
-        kept = {name: args for name, args in scripts.items() if name.lower() in available}
-        dropped = sorted(set(scripts) - set(kept))
-        if dropped:
-            log.debug(f"{self.label} does not have these scripts, leaving them out: {', '.join(dropped)}")
+        kept = dict(scripts)
+        available = self.alwayson_scripts()
+        if available:
+            kept = {name: args for name, args in scripts.items() if name.lower() in available}
+            dropped = sorted(set(scripts) - set(kept))
+            if dropped:
+                log.debug(f"{self.label} does not have these scripts, leaving them out: {', '.join(dropped)}")
+        self._fit_adetailer(kept)
         payload["alwayson_scripts"] = kept
         return payload
+
+    def _fit_adetailer(self, scripts: dict) -> None:
+        for name, config in scripts.items():
+            if name.lower() == ADETAILER and isinstance(config, dict) and config.get("args"):
+                fields = self.adetailer_fields()
+                if fields:
+                    scripts[name] = {**config, "args": fit_args(config["args"], fields)}
 
     def img2img_api(self, json_payload: str | dict) -> requests.Response | bool:
         """
